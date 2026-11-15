@@ -12,3 +12,7 @@ work/
 
 # This checked-in artifact contains only simulated training data.
 !models/matcher.joblib
+
+# Generated Vercel assets and local deployment state.
+public/static/
+.vercel/

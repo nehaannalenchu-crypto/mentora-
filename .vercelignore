@@ -1,0 +1,13 @@
+.git/
+.venv/
+.vercel/
+instance/
+outputs/
+work/
+.codex-finalizer/
+.env
+.env.*
+__pycache__/
+**/__pycache__/
+*.pyc
+data/collected_ratings.csv

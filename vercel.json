@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "buildCommand": "python build_vercel.py",
+  "functions": {
+    "app.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{.venv/**,.git/**,instance/**,tests/**,outputs/**,work/**,data/collected_ratings.csv,data/simulated_pairs.csv,data/simulated_pairs.metadata.json}"
+    }
+  }
+}

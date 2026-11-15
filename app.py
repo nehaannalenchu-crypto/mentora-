@@ -21,10 +21,13 @@ from flask import (
 )
 
 from matcher import load_trained_model, rank_tutors
+from runtime_config import database_path, is_vercel
+from seed_demo_tutors import seed_profiles
 
 
 ROOT = Path(__file__).parent
-DATABASE_PATH = Path(os.environ.get("MENTORA_DATABASE", ROOT / "instance" / "mentora.sqlite3"))
+IS_VERCEL = is_vercel(os.environ)
+DATABASE_PATH = database_path(ROOT, os.environ)
 SUBJECTS = [
     "Computer Science / Programming", "AI & Machine Learning", "Mathematics",
     "Physics", "Electronics", "Electrical Engineering", "English", "French",
@@ -53,6 +56,9 @@ ADMIN_EMAILS = {
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+app.config.update(SESSION_COOKIE_SECURE=IS_VERCEL, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+if IS_VERCEL and not os.environ.get("FLASK_SECRET_KEY"):
+    app.logger.warning("FLASK_SECRET_KEY is unset; set it in Vercel to keep session signing consistent between instances.")
 
 
 @contextmanager
@@ -176,6 +182,9 @@ def init_db() -> None:
         feedback_columns = {row[1] for row in connection.execute("PRAGMA table_info(feedback)")}
         if "training_consent" not in feedback_columns:
             connection.execute("ALTER TABLE feedback ADD COLUMN training_consent INTEGER NOT NULL DEFAULT 0")
+        if IS_VERCEL:
+            profiles = json.loads((ROOT / "data" / "demo_tutors.json").read_text())
+            seed_profiles(connection, profiles, datetime.now(timezone.utc).isoformat())
 
 
 def now_iso() -> str:
@@ -278,6 +287,7 @@ def shared_page_data():
     model_bundle = load_trained_model()
     return {
         "current_user": current,
+        "temporary_storage": IS_VERCEL,
         "notification_count": unread,
         "model_ready": model_bundle is not None,
         "model_source": model_bundle.get("training_source") if model_bundle else None,

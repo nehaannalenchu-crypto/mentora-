@@ -15,6 +15,20 @@ python app.py
 
 Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. For a Google Cloud Run classroom demo, the `Procfile` configures Gunicorn; the SQLite database remains temporary and is not suitable for persistent multi-user hosting.
 
+## Vercel demo deployment
+
+This version can run as a **temporary classroom demo** on Vercel. The repository includes `.python-version` (3.12), the Flask framework configuration in `vercel.json`, and a build script that publishes CSS, JavaScript, and illustrations to `public/static/` while keeping the existing `/static/...` URLs.
+
+When `VERCEL=1`, SQLite defaults to `/tmp/mentora/mentora.sqlite3`, outside the read-only function bundle. The app seeds the eight labeled fictional tutors on a new instance and shows a temporary-storage notice. Local runs continue to use `instance/mentora.sqlite3`. An explicit `MENTORA_DATABASE` overrides either default; on Vercel, leave it unset for the temporary demo or use a writable scratch path.
+
+1. Connect Vercel to this GitHub repository, select branch `main`, and use the repository root with the **Flask** preset. Deploy the latest fixed commit. Redeploying an old imported snapshot retains its old source.
+2. In Vercel Project Settings → Environment Variables, set `FLASK_SECRET_KEY` to a strong random value for each environment. Generate a value locally with `python -c "import secrets; print(secrets.token_hex(32))"`. Keep it out of Git and do not share it in chat. This keeps session signatures consistent across function instances.
+3. Deploy again after changing environment variables. The repository's build command is `python build_vercel.py`; no custom static output directory is required.
+
+**Storage limit:** `/tmp` belongs to an individual function instance. Accounts, profiles, bookings, messages, and feedback can reset or be absent on another instance. A stable secret does not fix that database limitation. This setup fixes the startup crash and supports a presentation demo; reliable public use requires migrating to a shared hosted database. No hosted-database integration is claimed here.
+
+The original `OSError: [Errno 30] Read-only file system: '/var/task/instance'` happened during module import because the previous default attempted to create the database in deployed source code. The Python 3.12 selection message and Joblib's serial-mode warning are not that failure.
+
 ## Main flow
 
 1. Students and teachers create accounts using email plus a one-time code. Without SMTP settings, the page displays a demo code; configure `MENTORA_SMTP_HOST`, `MENTORA_SMTP_PORT`, `MENTORA_SMTP_USERNAME`, `MENTORA_SMTP_PASSWORD`, and `MENTORA_FROM_EMAIL` to send actual email.
