@@ -702,6 +702,9 @@ def has_pending_tutors() -> bool:
 @app.get("/tutors/<int:teacher_id>")
 @require_role("student")
 def tutor_detail(teacher_id: int):
+    student = get_profile(g.user["id"])
+    if not student:
+        return redirect(url_for("student_profile"))
     with db() as connection:
         row = connection.execute(
             """SELECT u.id,p.profile_json,p.verification_status FROM users u JOIN profiles p ON p.user_id=u.id
@@ -711,8 +714,13 @@ def tutor_detail(teacher_id: int):
     if not row:
         abort(404)
     tutor = json.loads(row["profile_json"])
-    tutor["id"] = teacher_id
-    return render_template("tutor_detail.html", tutor=tutor, today=date.today().isoformat())
+    tutor.update({"id": str(teacher_id), "user_id": teacher_id})
+    ranked = rank_tutors(student, [tutor], load_trained_model())
+    match = ranked[0]
+    return render_template(
+        "tutor_detail.html", tutor=match, student=student,
+        today=date.today().isoformat(),
+    )
 
 
 @app.post("/feedback")
