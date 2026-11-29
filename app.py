@@ -475,7 +475,10 @@ def student_profile():
         }
         save_profile(g.user["id"], values)
         flash("Student preferences saved. Mentora is ready to find matching tutors.", "success")
-        return redirect(url_for("tutor_matches"))
+        # Render the recommendations in this request. On Vercel the current
+        # demo database is instance-local /tmp storage; a redirect can send
+        # the next request to a different instance that has no student row.
+        return render_tutor_matches(values)
     return render_template(
         "student_profile.html", profile=existing, subjects=SUBJECTS, levels=LEVELS,
         languages=LANGUAGES, availability=AVAILABILITY, formats=CLASS_FORMATS,
@@ -635,6 +638,11 @@ def tutor_matches():
     student = get_profile(g.user["id"])
     if not student:
         return redirect(url_for("student_profile"))
+    return render_tutor_matches(student)
+
+
+def render_tutor_matches(student: dict):
+    """Build and render recommendations for the active student."""
     query = request.args.get("q", "").strip()
     sort = request.args.get("sort", "recommended")
     with db() as connection:
