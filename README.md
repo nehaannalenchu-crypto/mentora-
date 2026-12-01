@@ -13,7 +13,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. A local signing key is created in the same ignored folder so sessions keep working after restarting Flask. A six-digit demo sign-in code appears on the page; it is stored as a short-lived server-side challenge, expires after ten minutes, allows five attempts, and limits resend requests. No email is sent.
+Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. A local signing key is created in the same ignored folder so sessions keep working after restarting Flask. For the classroom demonstration, users select Student or Teacher, enter an email address as their account identifier, and go directly to the profile/dashboard. No password or email verification is used.
 
 ## Vercel demo deployment
 
@@ -31,7 +31,7 @@ The original `OSError: [Errno 30] Read-only file system: '/var/task/instance'` h
 
 ## Main flow
 
-1. Students and teachers create accounts using an email address plus a demo one-time code displayed on the page. Email is used as the account identifier; no message is sent.
+1. Students and teachers create or return to a demo account using an email address as the account identifier. Sign-in is immediate for the classroom demonstration; no password or email message is used.
 2. Students enter subjects, study level, budget, tutor gender preference, availability, languages, learning style, class format, delivery mode, session length, and goal.
 3. Teachers add education, subjects, grades, languages, rate, availability, teaching approach, experience, bio, and optional demo-class details. Profiles remain hidden from recommendations until approved in the admin queue.
 4. Mentora ranks approved tutors by closeness across subjects, schedule, language, learning style, level, budget, teacher gender preference, class format, and delivery mode. Imperfect matches remain visible with the differences explained. The bundled Logistic Regression model ranks these profiles using nine shared features. Its current training data is simulated and the website labels this explicitly. A weighted preference baseline remains available if a compatible model cannot be loaded.

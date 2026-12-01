@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import hmac
 import os
 import secrets
 import sqlite3
@@ -100,17 +99,6 @@ def init_db() -> None:
                 email TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
                 created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS auth_challenges (
-                email TEXT PRIMARY KEY,
-                role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
-                code_hash TEXT NOT NULL,
-                demo_code TEXT,
-                expires_at REAL NOT NULL,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                sent_at REAL NOT NULL,
-                window_started_at REAL NOT NULL,
-                send_count INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS profiles (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id),
@@ -270,71 +258,7 @@ def require_role(*roles):
     return decorate
 
 
-AUTH_CODE_TTL_SECONDS = 10 * 60
-AUTH_CODE_MAX_ATTEMPTS = 5
-AUTH_CODE_RESEND_SECONDS = 30
-AUTH_CODE_WINDOW_SECONDS = 15 * 60
-AUTH_CODE_MAX_SENDS_PER_WINDOW = 5
-
-
-def auth_code_digest(email: str, code: str) -> str:
-    payload = f"{email}:{code}".encode("utf-8")
-    return hmac.new(app.secret_key.encode("utf-8"), payload, "sha256").hexdigest()
-
-
 def demo_mode_enabled() -> bool:
-    return True
-
-
-def demo_code_for(email: str | None) -> str | None:
-    if not email or not demo_mode_enabled():
-        return None
-    with db() as connection:
-        row = connection.execute("SELECT demo_code,expires_at FROM auth_challenges WHERE email=?", (email,)).fetchone()
-    if not row or row["expires_at"] <= datetime.now(timezone.utc).timestamp():
-        return None
-    return row["demo_code"]
-
-
-def issue_auth_code(email: str, role: str) -> bool:
-    now = datetime.now(timezone.utc).timestamp()
-    with db() as connection:
-        previous = connection.execute("SELECT * FROM auth_challenges WHERE email=?", (email,)).fetchone()
-    if previous and now - previous["sent_at"] < AUTH_CODE_RESEND_SECONDS:
-        session["pending_email"] = email
-        session["pending_role"] = role
-        session.permanent = True
-        wait_seconds = max(1, int(AUTH_CODE_RESEND_SECONDS - (now - previous["sent_at"])))
-        flash(f"Please wait {wait_seconds} seconds before requesting another code.", "error")
-        return False
-    if previous and now - previous["window_started_at"] < AUTH_CODE_WINDOW_SECONDS:
-        if previous["send_count"] >= AUTH_CODE_MAX_SENDS_PER_WINDOW:
-            session["pending_email"] = email
-            session["pending_role"] = role
-            session.permanent = True
-            flash("Too many code requests. Please try again in 15 minutes.", "error")
-            return False
-        window_started_at = previous["window_started_at"]
-        send_count = previous["send_count"] + 1
-    else:
-        window_started_at = now
-        send_count = 1
-
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    with db() as connection:
-        connection.execute(
-            """INSERT INTO auth_challenges(email,role,code_hash,demo_code,expires_at,attempts,sent_at,window_started_at,send_count)
-               VALUES(?,?,?,?,?,0,?,?,?)
-               ON CONFLICT(email) DO UPDATE SET role=excluded.role,code_hash=excluded.code_hash,
-               demo_code=excluded.demo_code,expires_at=excluded.expires_at,attempts=0,
-               sent_at=excluded.sent_at,window_started_at=excluded.window_started_at,send_count=excluded.send_count""",
-            (email, role, auth_code_digest(email, code), code,
-             now + AUTH_CODE_TTL_SECONDS, now, window_started_at, send_count),
-        )
-    session["pending_email"] = email
-    session["pending_role"] = role
-    session.permanent = True
-    flash("Demo sign-in code created below. No email was sent.", "info")
     return True
 
 
@@ -382,8 +306,6 @@ def home():
     return render_template(
         "auth.html",
         suggested_role=request.args.get("role", "student"),
-        pending_email=session.get("pending_email"),
-        demo_code=demo_code_for(session.get("pending_email")),
     )
 
 
@@ -397,32 +319,7 @@ def auth_start():
     if requested_role not in {"student", "teacher"}:
         flash("Choose Student or Teacher.", "error")
         return redirect(url_for("home"))
-    role = "admin" if email in ADMIN_EMAILS else requested_role
-    issue_auth_code(email, role)
-    return redirect(url_for("home"))
-
-
-@app.post("/auth/verify")
-def auth_verify():
-    submitted = request.form.get("otp", "").strip()
-    email = session.get("pending_email")
-    if not email:
-        flash("Your sign-in session expired. Start again to request a new code.", "error")
-        return redirect(url_for("home"))
-    with db() as connection:
-        challenge = connection.execute("SELECT * FROM auth_challenges WHERE email=?", (email,)).fetchone()
-    if not challenge or datetime.now(timezone.utc).timestamp() > challenge["expires_at"]:
-        flash("That code expired. Request a new one.", "error")
-        return redirect(url_for("home"))
-    if challenge["attempts"] >= AUTH_CODE_MAX_ATTEMPTS:
-        flash("Too many attempts. Request a new code.", "error")
-        return redirect(url_for("home"))
-    if not secrets.compare_digest(auth_code_digest(email, submitted), challenge["code_hash"]):
-        with db() as connection:
-            connection.execute("UPDATE auth_challenges SET attempts=attempts+1 WHERE email=?", (email,))
-        flash("That code did not match. Try again.", "error")
-        return redirect(url_for("home"))
-    requested_role = challenge["role"]
+    requested_role = "admin" if email in ADMIN_EMAILS else requested_role
     with db() as connection:
         user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         if user:
@@ -435,7 +332,6 @@ def auth_verify():
             )
             user_id = cursor.lastrowid
             role = requested_role
-        connection.execute("DELETE FROM auth_challenges WHERE email=?", (email,))
     session.clear()
     session["user_id"] = user_id
     session["respondent_id"] = get_respondent_id(user_id)
@@ -445,18 +341,10 @@ def auth_verify():
     with db() as connection:
         profile = connection.execute("SELECT complete FROM profiles WHERE user_id=?", (user_id,)).fetchone()
     if not profile or not profile["complete"]:
+        flash("Welcome to Mentora. Let’s set up your profile.", "success")
         return redirect(url_for("profile_setup"))
+    flash("Welcome back to Mentora.", "success")
     return redirect(url_for("dashboard"))
-
-
-@app.post("/auth/resend")
-def auth_resend():
-    email = session.get("pending_email")
-    if not email:
-        flash("Start again to request a sign-in code.", "error")
-        return redirect(url_for("home"))
-    issue_auth_code(email, session.get("pending_role", "student"))
-    return redirect(url_for("home"))
 
 
 @app.get("/logout")
