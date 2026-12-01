@@ -6,11 +6,9 @@ import json
 import hmac
 import os
 import secrets
-import smtplib
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
 from uuid import uuid4
@@ -20,17 +18,12 @@ from flask import (
     Flask, abort, flash, g, redirect, render_template, request, session,
     url_for,
 )
-from dotenv import load_dotenv
-
 from matcher import FEATURE_COLUMNS, FEATURE_LABELS, load_trained_model, rank_tutors
 from runtime_config import database_path, is_vercel
 from seed_demo_tutors import seed_profiles
 
 
 ROOT = Path(__file__).parent
-# Read private local settings for SMTP and other environment configuration.
-# Deployed environments continue to use their platform-provided variables.
-load_dotenv(ROOT / ".env")
 IS_VERCEL = is_vercel(os.environ)
 DATABASE_PATH = database_path(ROOT, os.environ)
 SUBJECTS = [
@@ -277,24 +270,6 @@ def require_role(*roles):
     return decorate
 
 
-def email_otp(recipient: str, code: str) -> bool:
-    host = os.environ.get("MENTORA_SMTP_HOST")
-    username = os.environ.get("MENTORA_SMTP_USERNAME")
-    password = os.environ.get("MENTORA_SMTP_PASSWORD")
-    if not (host and username and password):
-        return False
-    message = EmailMessage()
-    message["Subject"] = "Your Mentora sign-in code"
-    message["From"] = os.environ.get("MENTORA_FROM_EMAIL", username)
-    message["To"] = recipient
-    message.set_content(f"Your Mentora one-time sign-in code is {code}. It expires in 10 minutes.")
-    with smtplib.SMTP(host, int(os.environ.get("MENTORA_SMTP_PORT", "587")), timeout=10) as server:
-        server.starttls()
-        server.login(username, password)
-        server.send_message(message)
-    return True
-
-
 AUTH_CODE_TTL_SECONDS = 10 * 60
 AUTH_CODE_MAX_ATTEMPTS = 5
 AUTH_CODE_RESEND_SECONDS = 30
@@ -308,9 +283,7 @@ def auth_code_digest(email: str, code: str) -> str:
 
 
 def demo_mode_enabled() -> bool:
-    return not all(os.environ.get(name) for name in (
-        "MENTORA_SMTP_HOST", "MENTORA_SMTP_USERNAME", "MENTORA_SMTP_PASSWORD",
-    ))
+    return True
 
 
 def demo_code_for(email: str | None) -> str | None:
@@ -348,13 +321,6 @@ def issue_auth_code(email: str, role: str) -> bool:
         send_count = 1
 
     code = f"{secrets.randbelow(1_000_000):06d}"
-    try:
-        sent = email_otp(email, code)
-    except (OSError, smtplib.SMTPException) as error:
-        app.logger.warning("OTP email delivery failed: %s", error)
-        flash("Email delivery failed. Check the mail settings or use local demo mode.", "error")
-        return False
-
     with db() as connection:
         connection.execute(
             """INSERT INTO auth_challenges(email,role,code_hash,demo_code,expires_at,attempts,sent_at,window_started_at,send_count)
@@ -362,16 +328,13 @@ def issue_auth_code(email: str, role: str) -> bool:
                ON CONFLICT(email) DO UPDATE SET role=excluded.role,code_hash=excluded.code_hash,
                demo_code=excluded.demo_code,expires_at=excluded.expires_at,attempts=0,
                sent_at=excluded.sent_at,window_started_at=excluded.window_started_at,send_count=excluded.send_count""",
-            (email, role, auth_code_digest(email, code), None if sent else code,
+            (email, role, auth_code_digest(email, code), code,
              now + AUTH_CODE_TTL_SECONDS, now, window_started_at, send_count),
         )
     session["pending_email"] = email
     session["pending_role"] = role
     session.permanent = True
-    if sent:
-        flash("A one-time code was sent to your email. It expires in 10 minutes.", "success")
-    else:
-        flash("Local demo mode: use the one-time code shown below. No email was sent.", "info")
+    flash("Demo sign-in code created below. No email was sent.", "info")
     return True
 
 
