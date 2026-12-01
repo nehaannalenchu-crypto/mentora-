@@ -20,6 +20,7 @@ from flask import (
     Flask, abort, flash, g, redirect, render_template, request, session,
     url_for,
 )
+from dotenv import load_dotenv
 
 from matcher import FEATURE_COLUMNS, FEATURE_LABELS, load_trained_model, rank_tutors
 from runtime_config import database_path, is_vercel
@@ -27,6 +28,9 @@ from seed_demo_tutors import seed_profiles
 
 
 ROOT = Path(__file__).parent
+# Read private local settings for SMTP and other environment configuration.
+# Deployed environments continue to use their platform-provided variables.
+load_dotenv(ROOT / ".env")
 IS_VERCEL = is_vercel(os.environ)
 DATABASE_PATH = database_path(ROOT, os.environ)
 SUBJECTS = [

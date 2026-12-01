@@ -15,6 +15,8 @@ python app.py
 
 Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. A local signing key is created in the same ignored folder so sessions keep working after restarting Flask. In local demo mode, the one-time code appears on the page; it is stored as a short-lived server-side challenge, expires after ten minutes, allows five attempts, and limits resend requests. Real email requires the SMTP settings below.
 
+For local Gmail delivery, copy `.env.example` to `.env`, then set `MENTORA_SMTP_USERNAME` to the sending Gmail address and `MENTORA_SMTP_PASSWORD` to a Google App Password. The app loads `.env` locally; it is ignored by Git. Never commit or share the App Password. For Vercel, set the `MENTORA_SMTP_*` values in Project Settings → Environment Variables instead of uploading `.env`.
+
 ## Vercel demo deployment
 
 This version can run as a **temporary classroom demo** on Vercel. The repository includes `.python-version` (3.12), the Flask framework configuration in `vercel.json`, and a build script that publishes CSS, JavaScript, and illustrations to `public/static/` while keeping the existing `/static/...` URLs.
