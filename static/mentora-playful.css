@@ -49,3 +49,21 @@ body{background:#fcfbf8;font-size:15px}.wrap{width:min(1240px,calc(100% - 64px))
 @media(max-width:700px){.student-setup-page{padding-top:28px}.student-setup-intro{margin-bottom:19px}.student-setup-intro h1{font-size:39px;letter-spacing:-1.5px}.student-setup-intro>p:last-child{font-size:12px;line-height:1.75}.profile-wizard-layout{grid-template-columns:1fr;gap:15px}.profile-wizard{padding-inline:17px;border-radius:16px}.wizard-progress{margin-inline:-17px;padding:15px 17px 12px;border-radius:16px 16px 0 0}.wizard-step-list li{font-size:8px}.wizard-step-list li>span{width:19px;height:19px}.wizard-step .form-section-head{padding-top:13px}.wizard-step .form-section-head h2{font-size:19px}.wizard-step .form-section-head p{font-size:10px}.wizard-step .check-chip span{font-size:10px;min-height:44px;padding-left:31px}.wizard-step .check-chip span:before{left:10px}.wizard-step .two-fields{grid-template-columns:1fr;gap:5px}.wizard-actions{align-items:stretch}.wizard-actions .button{flex:1;padding-inline:10px;font-size:11px}.wizard-actions>span{max-width:135px;font-size:9px}.learning-summary{position:relative;top:auto;display:grid;grid-template-columns:1fr 1fr;column-gap:16px;padding:16px}.summary-art{grid-column:1/-1;height:100px;margin:-16px -16px 13px}.learning-summary>.eyebrow,.learning-summary h2,.summary-intro,.summary-list,.summary-encouragement{grid-column:1/-1}.summary-art .summary-sun{right:36%;top:13px;scale:.8}.summary-art .summary-plant{right:22%;bottom:6px}.summary-art .summary-book{left:23%;bottom:11px}.summary-art .summary-quote{left:36%;top:27px}}
 @media(prefers-reduced-motion:reduce){.wizard-progress-track>span,.wizard-step,.optional-subject,.optional-language,.summary-sun,.summary-plant{animation:none!important;transition:none!important}}
 .wizard-step-list li.wizard-complete{border:0;background:transparent}.wizard-step-list li.wizard-complete>span{border-color:#81a975;background:#edf5e9;color:#54734f}
+.match-score-breakdown{width:100%;margin:1px 0 5px;color:#718276;font-size:9px}.match-score-breakdown summary{cursor:pointer;color:#59734f;font-size:9px;font-weight:700}.match-score-breakdown>p{margin:6px 0;color:#879180;font-size:8px;line-height:1.5}.match-score-breakdown ul{display:grid;gap:6px;margin:7px 0 0;padding:0;list-style:none}.match-score-breakdown li{display:grid;grid-template-columns:minmax(0,1fr) 54px 27px;align-items:center;gap:6px;font-size:8px}.match-score-breakdown li span{line-height:1.3}.match-score-breakdown progress{width:54px;height:6px;accent-color:#7ca576}.match-score-breakdown li b{color:#57734f;text-align:right;font-size:8px}
+
+/* Clear feedback while a learning plan is being ranked. */
+.wizard-error[hidden],.matching-loading[hidden]{display:none!important}
+.matching-loading{display:flex;align-items:center;gap:13px;margin:14px 0 0;padding:14px 16px;border:1px solid #dcebd5;border-radius:13px;background:linear-gradient(110deg,#f2f8ed,#fff9df);color:#345a43}
+.matching-loading>span:last-child{display:grid;gap:3px}
+.matching-loading strong{font-size:12px}
+.matching-loading small{color:#718276;font-size:10px;line-height:1.5}
+.matching-spinner,.button-spinner{display:inline-block;flex:0 0 auto;width:20px;height:20px;border:2px solid #a8c6a0;border-top-color:#f26922;border-radius:50%;animation:matching-spin .8s linear infinite}
+.button-spinner{width:15px;height:15px;margin-right:7px;vertical-align:-3px;border-color:#ffffff70;border-top-color:white}
+@keyframes matching-spin{to{transform:rotate(360deg)}}
+.wizard-step .button:disabled{cursor:wait;opacity:.83}
+.wizard-error:focus{outline:3px solid #f7d9c9;outline-offset:2px}
+.empty-state{padding:clamp(28px,5vw,52px) 20px;border-color:#e2ddd2;background:linear-gradient(145deg,#fff,#fffaf1)}
+.empty-state .empty-actions{flex-wrap:wrap}
+.tutor-card:focus-within{outline:3px solid #f6d7c2;outline-offset:2px}
+@media(max-width:700px){.matching-loading{align-items:flex-start;padding:12px}.matching-loading strong{font-size:11px}.matching-loading small{font-size:9px}.empty-state .empty-actions{flex-direction:column;align-items:stretch}.empty-state .empty-actions .button{width:100%}}
+@media(prefers-reduced-motion:reduce){.matching-spinner,.button-spinner{animation:none}}

@@ -10,7 +10,11 @@
         <div class="wizard-progress-track" aria-hidden="true"><span data-progress-bar></span></div>
         <ol class="wizard-step-list"><li aria-current="step"><span>01</span> Goals</li><li><span>02</span> Learning style</li><li><span>03</span> Schedule</li></ol>
       </div>
-      <p class="wizard-error" data-wizard-error role="alert" hidden></p>
+      <p class="wizard-error" data-wizard-error role="alert" tabindex="-1" hidden></p>
+      <div class="matching-loading" data-matching-loading role="status" aria-live="polite" hidden>
+        <span class="matching-spinner" aria-hidden="true"></span>
+        <span><strong>Finding tutors for your learning plan…</strong><small>Comparing subjects, budget, languages, and availability.</small></span>
+      </div>
 
       <section class="wizard-step is-active" data-wizard-step="1" aria-labelledby="step-title-1">
         <div class="form-section-head"><span>01</span><div><h2 id="step-title-1" tabindex="-1">Your study goals</h2><p>What are you learning, and what feels comfortable to spend?</p></div></div>
@@ -37,7 +41,7 @@
         <fieldset class="form-group"><legend>When are you usually free? <small>Select all that work</small></legend><div class="availability-grid">{% for slot in availability %}<label class="check-chip"><input type="checkbox" name="availability" value="{{ slot }}" {% if slot in profile.get('availability',[]) %}checked{% endif %} data-summary-availability><span>{{ slot }}</span></label>{% endfor %}</div></fieldset>
         <div class="two-fields"><div><label class="form-label" for="session_minutes">Preferred session length</label><select class="form-select" id="session_minutes" name="session_minutes" data-summary-duration>{% for minutes in [30,45,60,90] %}<option value="{{ minutes }}" {% if profile.get('session_minutes','60')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}</select></div><div><label class="form-label" for="goal">Main goal</label><select class="form-select" id="goal" name="goal" data-summary-goal><option value="">Choose a goal</option>{% for goal in ['Exam preparation','Homework support','Build fundamentals','Project guidance','Other'] %}<option {% if profile.get('goal')==goal %}selected{% endif %}>{{ goal }}</option>{% endfor %}</select></div></div>
         <label class="form-label" for="notes">Anything else a tutor should know? <small>Optional</small></label><textarea class="form-control" id="notes" name="notes" rows="3" placeholder="Share relevant learning preferences">{{ profile.get('notes','') }}</textarea>
-        <div class="wizard-actions"><button class="button button-outline" type="button" data-wizard-prev>← Back</button><button class="button button-primary" type="submit">Save preferences and find tutors <span>→</span></button></div>
+        <div class="wizard-actions"><button class="button button-outline" type="button" data-wizard-prev>← Back</button><button class="button button-primary" type="submit" data-submit-button>Save preferences and find tutors <span aria-hidden="true">→</span></button></div>
       </section>
     </form>
 

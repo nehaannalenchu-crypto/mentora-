@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hmac
 import os
 import secrets
 import smtplib
@@ -20,7 +21,7 @@ from flask import (
     url_for,
 )
 
-from matcher import load_trained_model, rank_tutors
+from matcher import FEATURE_COLUMNS, FEATURE_LABELS, load_trained_model, rank_tutors
 from runtime_config import database_path, is_vercel
 from seed_demo_tutors import seed_profiles
 
@@ -54,9 +55,29 @@ ADMIN_EMAILS = {
 }
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+
+
+def local_secret_key() -> str:
+    """Keep local sessions valid across app restarts without committing a key."""
+    path = ROOT / "instance" / "flask_secret_key"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as secret_file:
+            secret_file.write(secrets.token_hex(32))
+        path.chmod(0o600)
+    except FileExistsError:
+        pass
+    return path.read_text(encoding="utf-8").strip()
+
+
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or (secrets.token_hex(32) if IS_VERCEL else local_secret_key())
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
-app.config.update(SESSION_COOKIE_SECURE=IS_VERCEL, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config.update(
+    SESSION_COOKIE_SECURE=IS_VERCEL,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+)
 if IS_VERCEL and not os.environ.get("FLASK_SECRET_KEY"):
     app.logger.warning("FLASK_SECRET_KEY is unset; set it in Vercel to keep session signing consistent between instances.")
 
@@ -82,6 +103,17 @@ def init_db() -> None:
                 email TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
                 created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_challenges (
+                email TEXT PRIMARY KEY,
+                role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
+                code_hash TEXT NOT NULL,
+                demo_code TEXT,
+                expires_at REAL NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                sent_at REAL NOT NULL,
+                window_started_at REAL NOT NULL,
+                send_count INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS profiles (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id),
@@ -182,9 +214,10 @@ def init_db() -> None:
         feedback_columns = {row[1] for row in connection.execute("PRAGMA table_info(feedback)")}
         if "training_consent" not in feedback_columns:
             connection.execute("ALTER TABLE feedback ADD COLUMN training_consent INTEGER NOT NULL DEFAULT 0")
-        if IS_VERCEL:
+        seed_locally = os.environ.get("MENTORA_SEED_DEMO_TUTORS", "1").strip().lower() not in {"0", "false", "no"}
+        if IS_VERCEL or seed_locally:
             profiles = json.loads((ROOT / "data" / "demo_tutors.json").read_text())
-            seed_profiles(connection, profiles, datetime.now(timezone.utc).isoformat())
+            seed_profiles(connection, profiles, datetime.now(timezone.utc).isoformat(), update_existing=False)
 
 
 def now_iso() -> str:
@@ -258,6 +291,86 @@ def email_otp(recipient: str, code: str) -> bool:
     return True
 
 
+AUTH_CODE_TTL_SECONDS = 10 * 60
+AUTH_CODE_MAX_ATTEMPTS = 5
+AUTH_CODE_RESEND_SECONDS = 30
+AUTH_CODE_WINDOW_SECONDS = 15 * 60
+AUTH_CODE_MAX_SENDS_PER_WINDOW = 5
+
+
+def auth_code_digest(email: str, code: str) -> str:
+    payload = f"{email}:{code}".encode("utf-8")
+    return hmac.new(app.secret_key.encode("utf-8"), payload, "sha256").hexdigest()
+
+
+def demo_mode_enabled() -> bool:
+    return not all(os.environ.get(name) for name in (
+        "MENTORA_SMTP_HOST", "MENTORA_SMTP_USERNAME", "MENTORA_SMTP_PASSWORD",
+    ))
+
+
+def demo_code_for(email: str | None) -> str | None:
+    if not email or not demo_mode_enabled():
+        return None
+    with db() as connection:
+        row = connection.execute("SELECT demo_code,expires_at FROM auth_challenges WHERE email=?", (email,)).fetchone()
+    if not row or row["expires_at"] <= datetime.now(timezone.utc).timestamp():
+        return None
+    return row["demo_code"]
+
+
+def issue_auth_code(email: str, role: str) -> bool:
+    now = datetime.now(timezone.utc).timestamp()
+    with db() as connection:
+        previous = connection.execute("SELECT * FROM auth_challenges WHERE email=?", (email,)).fetchone()
+    if previous and now - previous["sent_at"] < AUTH_CODE_RESEND_SECONDS:
+        session["pending_email"] = email
+        session["pending_role"] = role
+        session.permanent = True
+        wait_seconds = max(1, int(AUTH_CODE_RESEND_SECONDS - (now - previous["sent_at"])))
+        flash(f"Please wait {wait_seconds} seconds before requesting another code.", "error")
+        return False
+    if previous and now - previous["window_started_at"] < AUTH_CODE_WINDOW_SECONDS:
+        if previous["send_count"] >= AUTH_CODE_MAX_SENDS_PER_WINDOW:
+            session["pending_email"] = email
+            session["pending_role"] = role
+            session.permanent = True
+            flash("Too many code requests. Please try again in 15 minutes.", "error")
+            return False
+        window_started_at = previous["window_started_at"]
+        send_count = previous["send_count"] + 1
+    else:
+        window_started_at = now
+        send_count = 1
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    try:
+        sent = email_otp(email, code)
+    except (OSError, smtplib.SMTPException) as error:
+        app.logger.warning("OTP email delivery failed: %s", error)
+        flash("Email delivery failed. Check the mail settings or use local demo mode.", "error")
+        return False
+
+    with db() as connection:
+        connection.execute(
+            """INSERT INTO auth_challenges(email,role,code_hash,demo_code,expires_at,attempts,sent_at,window_started_at,send_count)
+               VALUES(?,?,?,?,?,0,?,?,?)
+               ON CONFLICT(email) DO UPDATE SET role=excluded.role,code_hash=excluded.code_hash,
+               demo_code=excluded.demo_code,expires_at=excluded.expires_at,attempts=0,
+               sent_at=excluded.sent_at,window_started_at=excluded.window_started_at,send_count=excluded.send_count""",
+            (email, role, auth_code_digest(email, code), None if sent else code,
+             now + AUTH_CODE_TTL_SECONDS, now, window_started_at, send_count),
+        )
+    session["pending_email"] = email
+    session["pending_role"] = role
+    session.permanent = True
+    if sent:
+        flash("A one-time code was sent to your email. It expires in 10 minutes.", "success")
+    else:
+        flash("Local demo mode: use the one-time code shown below. No email was sent.", "info")
+    return True
+
+
 def form_list(name: str) -> list[str]:
     return [value for value in request.form.getlist(name) if value]
 
@@ -291,7 +404,7 @@ def shared_page_data():
         "notification_count": unread,
         "model_ready": model_bundle is not None,
         "model_source": model_bundle.get("training_source") if model_bundle else None,
-        "demo_mode": not all(os.environ.get(name) for name in ("MENTORA_SMTP_HOST", "MENTORA_SMTP_USERNAME", "MENTORA_SMTP_PASSWORD")),
+        "demo_mode": demo_mode_enabled(),
     }
 
 
@@ -303,7 +416,7 @@ def home():
         "auth.html",
         suggested_role=request.args.get("role", "student"),
         pending_email=session.get("pending_email"),
-        demo_code=session.get("demo_otp"),
+        demo_code=demo_code_for(session.get("pending_email")),
     )
 
 
@@ -318,47 +431,31 @@ def auth_start():
         flash("Choose Student or Teacher.", "error")
         return redirect(url_for("home"))
     role = "admin" if email in ADMIN_EMAILS else requested_role
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    session["pending_email"] = email
-    session["pending_role"] = role
-    session["otp_code"] = code
-    session["otp_expires"] = (datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()
-    session["otp_attempts"] = 0
-    try:
-        sent = email_otp(email, code)
-    except (OSError, smtplib.SMTPException) as error:
-        app.logger.warning("OTP email delivery failed: %s", error)
-        flash("Email delivery failed. Check the mail settings or use local demo mode.", "error")
-        session.pop("otp_code", None)
-        return redirect(url_for("home"))
-    if sent:
-        session.pop("demo_otp", None)
-        flash("A one-time code was sent to your email.", "success")
-    else:
-        session["demo_otp"] = code
-        flash("Local demo mode: use the one-time code shown below. No email was sent.", "info")
+    issue_auth_code(email, role)
     return redirect(url_for("home"))
 
 
 @app.post("/auth/verify")
 def auth_verify():
     submitted = request.form.get("otp", "").strip()
-    expires = session.get("otp_expires", 0)
-    attempts = session.get("otp_attempts", 0)
-    if not session.get("otp_code") or datetime.now(timezone.utc).timestamp() > expires:
-        session.pop("otp_code", None)
+    email = session.get("pending_email")
+    if not email:
+        flash("Your sign-in session expired. Start again to request a new code.", "error")
+        return redirect(url_for("home"))
+    with db() as connection:
+        challenge = connection.execute("SELECT * FROM auth_challenges WHERE email=?", (email,)).fetchone()
+    if not challenge or datetime.now(timezone.utc).timestamp() > challenge["expires_at"]:
         flash("That code expired. Request a new one.", "error")
         return redirect(url_for("home"))
-    if attempts >= 5:
-        session.pop("otp_code", None)
+    if challenge["attempts"] >= AUTH_CODE_MAX_ATTEMPTS:
         flash("Too many attempts. Request a new code.", "error")
         return redirect(url_for("home"))
-    if not secrets.compare_digest(submitted, session["otp_code"]):
-        session["otp_attempts"] = attempts + 1
+    if not secrets.compare_digest(auth_code_digest(email, submitted), challenge["code_hash"]):
+        with db() as connection:
+            connection.execute("UPDATE auth_challenges SET attempts=attempts+1 WHERE email=?", (email,))
         flash("That code did not match. Try again.", "error")
         return redirect(url_for("home"))
-    email = session["pending_email"]
-    requested_role = session["pending_role"]
+    requested_role = challenge["role"]
     with db() as connection:
         user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         if user:
@@ -371,9 +468,11 @@ def auth_verify():
             )
             user_id = cursor.lastrowid
             role = requested_role
+        connection.execute("DELETE FROM auth_challenges WHERE email=?", (email,))
     session.clear()
     session["user_id"] = user_id
     session["respondent_id"] = get_respondent_id(user_id)
+    session.permanent = True
     if role == "admin":
         return redirect(url_for("admin_dashboard"))
     with db() as connection:
@@ -385,23 +484,11 @@ def auth_verify():
 
 @app.post("/auth/resend")
 def auth_resend():
-    if not session.get("pending_email"):
+    email = session.get("pending_email")
+    if not email:
+        flash("Start again to request a sign-in code.", "error")
         return redirect(url_for("home"))
-    return auth_start_from_pending()
-
-
-def auth_start_from_pending():
-    email = session["pending_email"]
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    session["otp_code"] = code
-    session["otp_expires"] = (datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()
-    session["otp_attempts"] = 0
-    if email_otp(email, code):
-        session.pop("demo_otp", None)
-        flash("A new code was sent.", "success")
-    else:
-        session["demo_otp"] = code
-        flash("Local demo mode: use the new code shown below. No email was sent.", "info")
+    issue_auth_code(email, session.get("pending_role", "student"))
     return redirect(url_for("home"))
 
 
@@ -437,19 +524,19 @@ def student_profile():
                 raise ValueError
         except ValueError:
             flash("Enter a budget greater than zero.", "error")
-            return redirect(url_for("student_profile"))
+            return redirect(url_for("student_profile", step=1))
         if not subjects or any(value not in SUBJECTS for value in subjects):
             flash("Choose at least one subject.", "error")
-            return redirect(url_for("student_profile"))
+            return redirect(url_for("student_profile", step=1))
         if not availability or any(value not in AVAILABILITY for value in availability):
             flash("Choose at least one available time.", "error")
-            return redirect(url_for("student_profile"))
+            return redirect(url_for("student_profile", step=3))
         if any(value not in LANGUAGES for value in languages) or any(value not in CLASS_FORMATS for value in formats):
             flash("Choose valid language and class-format preferences.", "error")
-            return redirect(url_for("student_profile"))
+            return redirect(url_for("student_profile", step=2))
         if gender not in {"female", "male", "any"}:
             flash("Choose a teacher preference.", "error")
-            return redirect(url_for("student_profile"))
+            return redirect(url_for("student_profile", step=2))
         language_other = request.form.get("language_other", "").strip()
         subject_other = request.form.get("subject_other", "").strip()
         if "Other" in subjects and subject_other:
@@ -680,8 +767,23 @@ def render_tutor_matches(student: dict):
         ranked.sort(key=lambda item: (item.get("rating", 0), item["score"]), reverse=True)
     elif sort == "price":
         ranked.sort(key=lambda item: item.get("hourly_rate", 0))
+    relevant_features = {
+        "subject_match": bool(student.get("subjects")),
+        "availability_overlap": bool(student.get("availability")),
+        "language_match": bool(set(student.get("languages", [])) - {"Other"}),
+        "teaching_style_match": bool(student.get("learning_styles")),
+        "level_match": bool(student.get("study_level")),
+        "budget_fit": bool(student.get("budget_max")),
+        "gender_preference_match": student.get("teacher_gender", "any") != "any",
+        "class_format_match": bool(student.get("formats")),
+        "delivery_mode_match": bool(student.get("delivery_modes")),
+    }
     for item in ranked:
         item["saved"] = int(item["id"]) in saved_ids
+        item["feature_details"] = [
+            {"label": FEATURE_LABELS[key], "value": item["features"][key]}
+            for key in FEATURE_COLUMNS if relevant_features[key]
+        ]
     request_id = None
     if ranked:
         respondent_id = get_respondent_id(g.user["id"])

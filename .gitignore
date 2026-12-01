@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 instance/*.sqlite3
+instance/flask_secret_key
 models/*.joblib
 data/collected_ratings.csv
 .env

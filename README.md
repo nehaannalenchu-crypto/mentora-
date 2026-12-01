@@ -1,6 +1,6 @@
 # Mentora — AI tutor matching prototype
 
-Mentora is a Flask web prototype for student and teacher profiles, explainable tutor recommendations, booking requests, in-site chat, demo classes, and a simulated checkout. Teachers can create real profiles. For presentations, run `python seed_demo_tutors.py` to add eight clearly labeled fictional tutors with varied subjects, prices, and schedules; they have no real teacher behind them and no fabricated reviews.
+Mentora is a Flask web prototype for student and teacher profiles, explainable tutor recommendations, booking requests, in-site chat, demo classes, and a simulated checkout. Teachers can create real profiles. For presentations, the local app seeds eight clearly labeled fictional tutors with varied subjects, prices, and schedules when it starts; they have no real teacher behind them and no fabricated reviews. Set `MENTORA_SEED_DEMO_TUTORS=0` to opt out.
 
 ## Run locally
 
@@ -13,7 +13,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. For a Google Cloud Run classroom demo, the `Procfile` configures Gunicorn; the SQLite database remains temporary and is not suitable for persistent multi-user hosting.
+Open <http://127.0.0.1:5001>. The local SQLite database is created under `instance/` and excluded from Git. A local signing key is created in the same ignored folder so sessions keep working after restarting Flask. In local demo mode, the one-time code appears on the page; it is stored as a short-lived server-side challenge, expires after ten minutes, allows five attempts, and limits resend requests. Real email requires the SMTP settings below.
 
 ## Vercel demo deployment
 

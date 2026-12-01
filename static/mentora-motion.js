@@ -8,6 +8,8 @@
     const progressCount = form.querySelector('[data-progress-count]');
     const progressBar = form.querySelector('[data-progress-bar]');
     const errorBox = form.querySelector('[data-wizard-error]');
+    const loadingBox = form.querySelector('[data-matching-loading]');
+    const submitButton = form.querySelector('[data-submit-button]');
     const budget = form.querySelector('[data-summary-budget]');
     const subjectOther = form.querySelector('[data-summary-other-subject]');
     const languageOther = form.querySelector('[data-summary-other-language]');
@@ -22,6 +24,7 @@
     const showError = message => {
       errorBox.textContent = message;
       errorBox.hidden = false;
+      errorBox.focus({preventScroll: true});
     };
     const clearError = () => { errorBox.hidden = true; errorBox.textContent = ''; };
     const setStep = (index, focus = true) => {
@@ -101,11 +104,19 @@
         event.preventDefault();
         setStep(2);
         showError('Choose at least one time that usually works for you.');
+      } else {
+        if (loadingBox) loadingBox.hidden = false;
+        form.setAttribute('aria-busy', 'true');
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.innerHTML = '<span class="button-spinner" aria-hidden="true"></span> Finding your tutors…';
+        }
       }
     });
     form.addEventListener('input', updateSummary);
     form.addEventListener('change', updateSummary);
-    setStep(0, false);
+    const requestedStep = Number(new URLSearchParams(window.location.search).get('step'));
+    setStep(Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep <= steps.length ? requestedStep - 1 : 0, false);
     updateSummary();
   });
   document.querySelectorAll('[data-motion-toggle]').forEach(button => button.addEventListener('click', () => {
